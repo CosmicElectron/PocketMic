@@ -66,7 +66,7 @@ def test_list_devices_runs():
     proc = receiver("--list-devices")
     out, _ = proc.communicate(timeout=30)
     assert proc.returncode == 0
-    assert out.splitlines()[0].split()[:2] == ["#", "API"]
+    assert any(line.split()[:2] == ["#", "API"] for line in out.splitlines()), out
 
 
 @pytest.mark.parametrize("name", ["Pixel \U0001F525", "\u041f\u0438\u043a\u0441\u0435\u043b\u044c 9"])

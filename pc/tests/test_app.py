@@ -18,16 +18,21 @@ def _run_app(receiver, steps):
     app = App(receiver, start_hidden=True)
     receiver.on_event = app.on_receiver_event
     timers = []
-    for delay, fn in steps:
-        t = QtCore.QTimer(app)
-        t.setSingleShot(True)
-        t.timeout.connect(lambda fn=fn: fn(app))
-        t.start(delay)
-        timers.append(t)
-    quit_timer = QtCore.QTimer(app)
-    quit_timer.setSingleShot(True)
-    quit_timer.timeout.connect(app.quit)
-    quit_timer.start(max(d for d, _ in steps) + 150)
+
+    def schedule():
+        for delay, fn in steps:
+            t = QtCore.QTimer(app)
+            t.setSingleShot(True)
+            t.timeout.connect(lambda fn=fn: fn(app))
+            t.start(delay)
+            timers.append(t)
+        quit_timer = QtCore.QTimer(app)
+        quit_timer.setSingleShot(True)
+        quit_timer.timeout.connect(app.quit)
+        quit_timer.start(max(d for d, _ in steps) + 150)
+        timers.append(quit_timer)
+
+    QtCore.QTimer.singleShot(0, schedule)
     app.run()
     return app
 
@@ -70,11 +75,11 @@ def test_status_says_which_phone_to_connect_when_auto_connect_will_not(isolated_
 
         _run_app(receiver, [
             (1500, look),
-            (1600, lambda app: receiver.set_auto_connect(False)),
-            (2000, look),
-            (2100, lambda app: app.show_window()),
-            (2200, lambda app: app.show_window()),
-            (2400, lambda app: seen.append(app.window.isVisible())),
+            (1900, lambda app: receiver.set_auto_connect(False)),
+            (2300, look),
+            (2400, lambda app: app.show_window()),
+            (2500, lambda app: app.show_window()),
+            (2700, lambda app: seen.append(app.window.isVisible())),
         ])
         (status, detail, link), (status_off, detail_off, _), visible = seen
         assert link == "searching" and status == "Found New Phone"
