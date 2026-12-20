@@ -110,11 +110,21 @@ def _enumerate(pa) -> list[OutputDevice]:
 def list_output_devices() -> list[OutputDevice]:
     """All output devices on the supported host APIs, in host-API preference order."""
     with _PA_LOCK:
-        pa = pyaudio.PyAudio()
+        try:
+            pa = pyaudio.PyAudio()
+        except OSError as exc:
+            log.warning("Could not initialise PortAudio: %s", exc)
+            return []
         try:
             devices = _enumerate(pa)
+        except OSError as exc:
+            log.warning("Could not enumerate audio output devices: %s", exc)
+            devices = []
         finally:
-            pa.terminate()
+            try:
+                pa.terminate()
+            except Exception:
+                pass
     return sorted(devices, key=lambda d: _api_rank(d.host_api))
 
 
@@ -289,6 +299,7 @@ class DeviceOutput:
                     if error:
                         self._set_status(OutputStatus("error", message=error))
             except Exception as exc:
+                missing = True
                 self._set_status(OutputStatus("error", message=f"Audio output failed: {exc}"))
             finally:
                 with _PA_LOCK:

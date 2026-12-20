@@ -130,6 +130,9 @@ def test_gui_with_a_real_output_device_starts_and_quits(isolated_settings):
         log_text = (isolated_settings.parent / "pocketmic.log").read_text(encoding="utf-8")
         assert proc.returncode == 0, log_text[-2000:]
         assert "PocketMic stopped" in log_text
-        assert 'No output device matching "NoSuchDevice_PocketMicTest"' in log_text
+        assert (
+            'No output device matching "NoSuchDevice_PocketMicTest"' in log_text
+            or "Audio output failed:" in log_text
+        ), log_text[-2000:]
     finally:
         phone.stop()

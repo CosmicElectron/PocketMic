@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from conftest import PC_DIR, wait_for
+from pocketmic.settings import DEFAULT_DEVICE
 from tools.fake_phone import FakePhone
 
 
@@ -39,7 +40,7 @@ def test_headless_run_streams_writes_stats_and_says_bye(phone, tmp_path, isolate
     saved = json.loads(isolated_settings.read_text(encoding="utf-8"))
     assert saved["last_phone_id"] == phone.phone_id and saved["last_phone_ip"] == "127.0.0.1"
     # Command-line overrides are for this run only.
-    assert saved["output_device"] == "CABLE Input" and saved["latency"] == "normal" and saved["manual_ip"] == ""
+    assert saved["output_device"] == DEFAULT_DEVICE and saved["latency"] == "normal" and saved["manual_ip"] == ""
 
 
 def test_second_instance_with_same_settings_exits(phone):
