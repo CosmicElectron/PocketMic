@@ -5,13 +5,21 @@ specified in [`../PROTOCOL.md`](../PROTOCOL.md).
 
 ## Build
 
-Requires the Android SDK (platform 36) and a JDK 17+; Android Studio's bundled JBR works.
+Requires the Android SDK (platform 36, build-tools 36.0.0) and a JDK 17+; Android Studio's bundled JBR works.
+
+Windows:
 
 ```bat
 set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
 gradlew.bat assembleDebug       & rem -> app\build\outputs\apk\debug\app-debug.apk
 gradlew.bat testDebugUnitTest   & rem protocol + streaming engine tests on the desktop JVM
 gradlew.bat lintDebug
+```
+
+Linux / macOS:
+
+```bash
+./gradlew assembleDebug testDebugUnitTest lintDebug
 ```
 
 `local.properties` must point `sdk.dir` at your SDK (or set `ANDROID_HOME`). Release builds

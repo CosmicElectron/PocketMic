@@ -7,6 +7,7 @@ their own; no firewall rule is needed (the PC always sends first, see `../PROTOC
 ## One-time setup
 
 1. Install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (free) and reboot if it asks.
+   *(Tip: Windows may switch your default speakers/headphones to **CABLE Input** after installing VB-Cable — switch your default Output back to your speakers/headphones in Windows Sound settings if PC audio goes silent.)*
 2. In Discord / Zoom / OBS / Windows Sound settings, choose **CABLE Output (VB-Audio Virtual Cable)**
    as the microphone.
 3. Phone and PC must be on the same network (the PC may be wired to the same router).
@@ -14,7 +15,8 @@ their own; no firewall rule is needed (the PC always sends first, see `../PROTOC
 ## Run
 
 - From source: double-click `PocketMic.pyw` (no console) or `run_pocketmic.bat`.
-  Needs Python 3.10 with `numpy pyaudio pystray pillow psutil`.
+  Needs Python 3.10–3.13 on Windows. Install dependencies with `pip install -r requirements.txt`
+  (or `pip install -r requirements-dev.txt` to also run tests and build the `.exe`).
 - Built app: `dist\PocketMicReceiver\PocketMicReceiver.exe`.
 
 Turn PocketMic on in the phone app; the receiver connects within a second or two. The window

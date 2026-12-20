@@ -1,0 +1,56 @@
+name: Bug Report
+description: Report a bug in the Android app or Windows receiver
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Before filing, please check the [Troubleshooting section](https://github.com/CosmicElectron/PocketMic#troubleshooting) in the README.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - Android app
+        - Windows PC receiver
+        - Both / Connection or audio quality
+        - Documentation / Build
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PocketMic version
+      placeholder: e.g. v1.0.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Devices & OS versions
+      description: Phone model + Android version, and Windows version.
+      placeholder: e.g. Pixel 9 (Android 15), Windows 11 24H2
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start PocketMic on phone
+        2. Launch PocketMicReceiver.exe on PC
+        3. ...
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Stats & logs (very helpful for audio/connection bugs)
+      description: |
+        Include the status text shown on the phone and PC, the PC stats line (`Buffer`, `Loss`, `Underruns`, `Late`, `Drift`), and relevant lines from `%APPDATA%\PocketMic\pocketmic.log`.
+      render: text
