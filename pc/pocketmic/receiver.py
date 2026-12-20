@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import settings as settings_mod
+from . import usb
 from .audio import AudioEngine
-from .net import NetClient, NetEvent, valid_ipv4
+from .net import Link, NetClient, NetEvent, parse_host_port
 from .output import OutputStatus, make_output
 from .settings import LATENCY_PRESETS_MS, Settings
 
@@ -28,6 +29,10 @@ class Overrides:
     phone_ip: Optional[str] = None
     port: Optional[int] = None
     latency: Optional[str] = None
+    noise_suppression: Optional[str] = None
+    high_pass_filter: Optional[bool] = None
+    auto_gain: Optional[bool] = None
+    usb: bool = False
 
 
 class Receiver:
@@ -46,15 +51,27 @@ class Receiver:
         self._overrides = overrides
         self._stats_writer = _StatsWriter(self, stats_file) if stats_file else None
         self._device = overrides.device or settings.output_device
+        self._port = overrides.port or settings.port
         latency = overrides.latency or settings.latency
-        self.engine = AudioEngine(LATENCY_PRESETS_MS[latency], settings.gain_percent / 100.0, settings.muted)
+        ns = overrides.noise_suppression if overrides.noise_suppression is not None else settings.noise_suppression
+        hpf = overrides.high_pass_filter if overrides.high_pass_filter is not None else settings.high_pass_filter
+        agc = overrides.auto_gain if overrides.auto_gain is not None else settings.auto_gain
+        self.engine = AudioEngine(
+            LATENCY_PRESETS_MS[latency],
+            settings.gain_percent / 100.0,
+            settings.muted,
+            noise_suppression=ns,
+            high_pass_filter=hpf,
+            auto_gain=agc,
+        )
         self._latency = latency
+        self._usb_forward: Optional[tuple[str, int]] = None
         self._output = make_output(self.engine, self._device, self._on_output_status)
         self.net = NetClient(
             self.engine,
             pc_id=settings.pc_id,
             pc_name=settings.pc_name,
-            port=overrides.port or settings.port,
+            port=self._port,
             manual_ip=overrides.phone_ip or settings.manual_ip,
             last_phone_id=settings.last_phone_id,
             last_phone_ip=settings.last_phone_ip,
@@ -67,8 +84,13 @@ class Receiver:
     def start(self) -> None:
         self._output.start()
         self.net.start()
-        if self._overrides.phone_ip:
-            self.net.connect_ip(self._overrides.phone_ip)
+        if self._overrides.usb:
+            try:
+                self.connect_usb()
+            except RuntimeError as exc:
+                log.warning("Initial USB connect failed: %s", exc)
+        elif self._overrides.phone_ip:
+            self.net.connect_ip(self._overrides.phone_ip, self._port)
         if self._stats_writer is not None:
             self._stats_writer.start()
 
@@ -76,6 +98,7 @@ class Receiver:
         if self._stats_writer is not None:
             self._stats_writer.stop()   # the final snapshot still shows the live session
         self.net.stop()                 # sends BYE
+        self._clear_usb_forward()
         self._output.stop()
 
     # -- state -------------------------------------------------------------------------------
@@ -83,6 +106,14 @@ class Receiver:
     @property
     def device(self) -> str:
         return self._device
+
+    @property
+    def port(self) -> int:
+        return self._port
+
+    @property
+    def settings_file(self) -> Path:
+        return self._settings_file
 
     @property
     def latency(self) -> str:
@@ -102,6 +133,7 @@ class Receiver:
             "time": time.time(),
             "link": st.link.value,
             "notice": st.notice.value,
+            "transport": st.transport,
             "phone": None if phone is None else {
                 "name": phone.name, "ip": phone.ip, "port": phone.port, "phone_id": phone.phone_id},
             "session_id": st.session_id,
@@ -149,10 +181,35 @@ class Receiver:
         self._output = make_output(self.engine, self._device, self._on_output_status)
         self._output.start()
 
+    def set_port(self, port: int) -> None:
+        if not 1 <= port <= 65535:
+            raise ValueError(f"port must be between 1 and 65535, got {port}")
+        self._port = port
+        self.update_settings(port=port)
+        self.net.set_port(port)
+
     def set_latency(self, preset: str) -> None:
         self._latency = preset
         self.update_settings(latency=preset)
         self.engine.set_latency(LATENCY_PRESETS_MS[preset])
+
+    def set_voice_processing(self, *, noise_suppression: Optional[str] = None,
+                             high_pass_filter: Optional[bool] = None,
+                             auto_gain: Optional[bool] = None) -> None:
+        changes = {}
+        if noise_suppression is not None:
+            changes["noise_suppression"] = noise_suppression
+        if high_pass_filter is not None:
+            changes["high_pass_filter"] = bool(high_pass_filter)
+        if auto_gain is not None:
+            changes["auto_gain"] = bool(auto_gain)
+        if changes:
+            self.update_settings(**changes)
+        self.engine.set_voice_processing(
+            noise_suppression=noise_suppression,
+            high_pass_filter=high_pass_filter,
+            auto_gain=auto_gain,
+        )
 
     def set_gain(self, percent: int, save: bool = True) -> None:
         """`save=False` while a slider is being dragged; the final value is saved once."""
@@ -170,28 +227,47 @@ class Receiver:
         self.update_settings(auto_connect=enabled)
 
     def connect_phone(self, phone_id: int) -> None:
+        self._clear_usb_forward()
         self.net.connect_phone(phone_id)
 
-    def connect_ip(self, ip: str) -> None:
-        """Connect to a typed address and remember it for discovery."""
-        ip = ip.strip()
-        if not valid_ipv4(ip):
-            raise ValueError(f"{ip!r} is not an IPv4 address")
+    def connect_ip(self, address: str) -> None:
+        """Connect to 'IP' or 'IP:port' and remember the address for discovery."""
+        ip, port = parse_host_port(address, self._port)
+        self._clear_usb_forward()
+        if port != self._port:
+            self.set_port(port)
         self.net.set_manual_ip(ip)
-        self.net.connect_ip(ip)
+        self.net.connect_ip(ip, port)
         self.update_settings(manual_ip=ip)
+
+    def connect_usb(self, serial: Optional[str] = None) -> usb.AdbDevice:
+        """Forward a local port over ADB to the phone's loopback TCP bridge and connect."""
+        self._clear_usb_forward()
+        device, local_port = usb.setup_forward(self._port, serial=serial)
+        self._usb_forward = (device.serial, local_port)
+        self.net.connect_tcp("127.0.0.1", local_port, label=device.model or "USB phone")
+        return device
 
     def disconnect(self) -> None:
         self.net.disconnect()
+        self._clear_usb_forward()
+
+    def _clear_usb_forward(self) -> None:
+        fwd = self._usb_forward
+        self._usb_forward = None
+        if fwd is not None:
+            usb.remove_forward(fwd[0], fwd[1])
 
     # -- callbacks ---------------------------------------------------------------------------
 
     def _on_net_event(self, event: NetEvent) -> None:
         if event is NetEvent.STATUS:
             st = self.net.status()
-            if st.last_phone_id and (st.last_phone_id, st.last_phone_ip) != (
+            if st.transport == "udp" and st.last_phone_id and (st.last_phone_id, st.last_phone_ip) != (
                     self.settings.last_phone_id, self.settings.last_phone_ip):
                 self.update_settings(last_phone_id=st.last_phone_id, last_phone_ip=st.last_phone_ip)
+            elif st.link is Link.SEARCHING and st.transport == "udp" and self._usb_forward is not None:
+                self._clear_usb_forward()
         self._emit(event.value)
 
     def _on_output_status(self, status: OutputStatus) -> None:

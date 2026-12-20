@@ -113,7 +113,7 @@ class MicService : Service() {
 
         val settings = AppSettings(this)
         val config = EngineConfig(settings.phoneId, settings.phoneName, settings.port)
-        val newEngine = StreamEngine(config, MicCapture(this, settings.micMode))
+        val newEngine = StreamEngine(config, MicCapture(this, settings.micMode, settings.preferredMicKey))
         newEngine.listener = { mainHandler.post(::publish) }
         engine = newEngine
         locks = StreamLocks(this).also { it.acquire() }

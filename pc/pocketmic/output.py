@@ -1,4 +1,4 @@
-"""Where rendered audio goes: a PyAudio output device (normally VB-Audio "CABLE Input") or a null sink.
+"""Where rendered audio goes: a PyAudio output device (VB-Cable / BlackHole / PipeWire) or null sink.
 
 Both pull from AudioEngine.render() on their own clock. DeviceOutput supervises its stream and
 reopens it when it fails, so a vanished device never crashes the receiver.
@@ -11,6 +11,7 @@ every PortAudio instance is created, used to open or enumerate, and terminated u
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -26,13 +27,45 @@ log = logging.getLogger(__name__)
 _PA_LOCK = threading.Lock()
 
 NULL_DEVICE = "null"
-HOST_API_PREFERENCE = ("Windows WASAPI", "Windows DirectSound", "MME")
-HOST_API_SHORT = {"Windows WASAPI": "WASAPI", "Windows DirectSound": "DirectSound", "MME": "MME"}
+
+# Supported host APIs across Windows, macOS, and Linux, in preference order.
+HOST_API_PREFERENCE = (
+    "Windows WASAPI",
+    "Windows DirectSound",
+    "MME",
+    "Core Audio",
+    "PipeWire",
+    "PulseAudio",
+    "JACK Audio Connection Kit",
+    "ALSA",
+)
+HOST_API_SHORT = {
+    "Windows WASAPI": "WASAPI",
+    "Windows DirectSound": "DirectSound",
+    "MME": "MME",
+    "Core Audio": "CoreAudio",
+    "PipeWire": "PipeWire",
+    "PulseAudio": "PulseAudio",
+    "JACK Audio Connection Kit": "JACK",
+    "ALSA": "ALSA",
+}
+
 MME_NAME_LIMIT = 31          # MME truncates device names to 31 characters
 RETRY_INTERVAL_S = 2.0
 MISSING_RETRY_MAX_S = 30.0   # while the device is absent, look for it less and less often, up to this
 CALLBACK_STALL_S = 1.0       # no callback for this long means the device has gone away
 BLOCK_SECONDS = 0.01
+
+
+def _api_rank(api: str) -> int:
+    try:
+        return HOST_API_PREFERENCE.index(api)
+    except ValueError:
+        return len(HOST_API_PREFERENCE)
+
+
+def api_short_name(api: str) -> str:
+    return HOST_API_SHORT.get(api, api[:12])
 
 
 @dataclass(frozen=True)
@@ -68,7 +101,7 @@ def _enumerate(pa) -> list[OutputDevice]:
     for i in range(pa.get_device_count()):
         info = pa.get_device_info_by_index(i)
         api = apis.get(info["hostApi"], "")
-        if info["maxOutputChannels"] > 0 and api in HOST_API_PREFERENCE:
+        if info["maxOutputChannels"] > 0 and (api in HOST_API_PREFERENCE or sys.platform.startswith("linux")):
             devices.append(OutputDevice(i, info["name"], api, int(info["defaultSampleRate"]),
                                         int(info["maxOutputChannels"])))
     return devices
@@ -82,22 +115,22 @@ def list_output_devices() -> list[OutputDevice]:
             devices = _enumerate(pa)
         finally:
             pa.terminate()
-    return sorted(devices, key=lambda d: HOST_API_PREFERENCE.index(d.host_api))
+    return sorted(devices, key=lambda d: _api_rank(d.host_api))
 
 
 def device_choices(devices: list[OutputDevice]) -> list[str]:
     """One name per physical device for the UI, preferring the untruncated WASAPI/DirectSound names."""
     names: list[str] = []
-    for dev in sorted(devices, key=lambda d: HOST_API_PREFERENCE.index(d.host_api)):
+    for dev in sorted(devices, key=lambda d: _api_rank(d.host_api)):
         if not any(name_matches(dev.name, existing) or name_matches(existing, dev.name) for existing in names):
             names.append(dev.name)
     return names
 
 
 def candidates(devices: list[OutputDevice], query: str) -> list[OutputDevice]:
-    """Devices matching `query`, best host API first (WASAPI, then DirectSound, then MME)."""
+    """Devices matching `query`, best host API first."""
     matching = [d for d in devices if name_matches(query, d.name)]
-    return sorted(matching, key=lambda d: HOST_API_PREFERENCE.index(d.host_api))
+    return sorted(matching, key=lambda d: _api_rank(d.host_api))
 
 
 class NullOutput:
@@ -211,9 +244,9 @@ class DeviceOutput:
                                  frames_per_buffer=int(dev.sample_rate * BLOCK_SECONDS),
                                  stream_callback=self._callback)
             except Exception as exc:
-                errors.append(f"{HOST_API_SHORT[dev.host_api]}: {exc}")
+                errors.append(f"{api_short_name(dev.host_api)}: {exc}")
                 continue
-            short = HOST_API_SHORT[dev.host_api]
+            short = api_short_name(dev.host_api)
             self._set_status(OutputStatus(
                 "running", f"{dev.name} [{short}, {dev.sample_rate} Hz, {channels} ch]"))
             return stream, ""

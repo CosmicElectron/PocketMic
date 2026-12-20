@@ -9,7 +9,20 @@ python tools\make_icon.py "%~dp0build\PocketMic.ico" || goto :failed
 python -m PyInstaller --noconfirm --clean --onedir --windowed ^
     --name PocketMicReceiver ^
     --icon "%~dp0build\PocketMic.ico" ^
-    --hidden-import pystray._win32 ^
+    --collect-binaries pywebrtc_audio ^
+    --exclude-module PySide6.QtQml ^
+    --exclude-module PySide6.QtQuick ^
+    --exclude-module PySide6.QtNetwork ^
+    --exclude-module PySide6.QtSql ^
+    --exclude-module PySide6.QtPdf ^
+    --exclude-module PySide6.QtOpenGL ^
+    --exclude-module PySide6.QtOpenGLWidgets ^
+    --exclude-module PySide6.QtDBus ^
+    --exclude-module PySide6.QtPrintSupport ^
+    --exclude-module PySide6.QtTest ^
+    --exclude-module PySide6.QtXml ^
+    --exclude-module tkinter ^
+    --exclude-module matplotlib ^
     --distpath "%~dp0dist" ^
     --workpath "%~dp0build\pyinstaller" ^
     --specpath "%~dp0build" ^

@@ -27,6 +27,8 @@ data class EngineConfig(
     /** Local address to bind; null binds all interfaces, which is needed to hear broadcasts. */
     val bindAddress: InetAddress? = null,
     val sessionTimeoutMs: Long = StreamEngine.SESSION_TIMEOUT_MS,
+    /** When true, also listens on 127.0.0.1:<port> (framed TCP) for ADB USB connections. */
+    val enableUsbBridge: Boolean = true,
 )
 
 enum class EngineState {
@@ -42,8 +44,11 @@ data class EngineSnapshot(
     val state: EngineState,
     /** Port the socket is bound to, or 0 before the first successful bind. */
     val port: Int,
+    /** Loopback TCP port accepting ADB USB tunnels, or 0 when disabled/unbound. */
+    val usbPort: Int = 0,
     val pcName: String?,
     val pcAddress: String?,
+    val overUsb: Boolean = false,
     val mic: MicState,
     /** Why the socket is not usable right now, or null when it is. */
     val networkError: String?,
@@ -81,6 +86,7 @@ class StreamEngine(
         val pcName: String,
         val address: SocketAddress,
         var lastKeepaliveNanos: Long,
+        val tcpClient: UsbTcpClient? = null,
     ) {
         var nextSeq = 0L
         var packetsSent = 0L
@@ -90,7 +96,9 @@ class StreamEngine(
 
     private val lock = Any()
     private var transport: Transport? = null
+    private var usbBridge: UsbTcpBridge? = null
     private var boundPort = 0
+    private var usbPort = 0
     private var session: Session? = null
     private var micState = MicState.LIVE
     private var networkError: String? = null
@@ -158,9 +166,15 @@ class StreamEngine(
                 else -> EngineState.STARTING
             },
             port = boundPort,
+            usbPort = usbPort,
             pcName = current?.pcName,
-            pcAddress = (current?.address as? InetSocketAddress)
-                ?.let { "${it.address.hostAddress}:${it.port}" },
+            pcAddress = if (current?.tcpClient != null) {
+                "USB"
+            } else {
+                (current?.address as? InetSocketAddress)
+                    ?.let { "${it.address.hostAddress}:${it.port}" }
+            },
+            overUsb = current?.tcpClient != null,
             mic = micState,
             networkError = networkError,
             muted = muted,
@@ -177,10 +191,15 @@ class StreamEngine(
         level = max(if (muted) 0f else peakOf(frame), level * LEVEL_DECAY_PER_FRAME)
         synchronized(lock) {
             val current = session ?: return
-            val out = transport ?: return
             val length = Protocol.encodeAudio(audioBuffer, current.sessionId, current.nextSeq, muted, frame)
             // seq advances even if the packet is dropped: it counts 10 ms of time, so the PC sees a gap.
             current.nextSeq = Seq.next(current.nextSeq)
+            val tcp = current.tcpClient
+            if (tcp != null) {
+                if (tcp.send(audioBuffer, length)) current.packetsSent++
+                return
+            }
+            val out = transport ?: return
             try {
                 // A full send buffer means the link is stalled; this audio would only arrive late.
                 if (out.send(audioBuffer, length, current.address)) current.packetsSent++
@@ -261,24 +280,55 @@ class StreamEngine(
             networkError = null
             stateChanged = true
         }
+        ensureUsbBridge(opened.localPort)
         dispatchChanges()
         return opened
     }
 
-    private fun handle(data: ByteArray, length: Int, from: SocketAddress) {
+    private fun ensureUsbBridge(port: Int) {
+        if (!config.enableUsbBridge || usbBridge != null) return
+        val bridge = UsbTcpBridge(
+            port = if (config.port != 0) port else 0,
+            onPacket = { data, length, client ->
+                handle(data, length, client.remoteAddress, client)
+                dispatchChanges()
+            },
+            onDisconnect = { client ->
+                synchronized(lock) {
+                    if (session?.tcpClient === client) {
+                        session = null
+                        stateChanged = true
+                    }
+                }
+                dispatchChanges()
+            },
+        )
+        try {
+            bridge.start()
+            synchronized(lock) {
+                usbBridge = bridge
+                usbPort = bridge.localPort
+            }
+        } catch (_: IOException) {
+            // Optional loopback bridge: UDP streaming still works even if the TCP port is busy.
+            bridge.close()
+        }
+    }
+
+    private fun handle(data: ByteArray, length: Int, from: SocketAddress, tcpClient: UsbTcpClient? = null) {
         val header = Protocol.decodeHeader(data, 0, length) ?: return
         synchronized(lock) {
             if (header.version != Protocol.VERSION) {
                 if (header.type == Protocol.Type.CONNECT) {
                     val sessionId = Protocol.sessionIdAfterHeader(data, 0, length)
-                    send(Reject(sessionId, Protocol.RejectReason.BAD_VERSION), from)
+                    send(Reject(sessionId, Protocol.RejectReason.BAD_VERSION), from, tcpClient)
                 }
                 return
             }
             when (val message = Protocol.decode(data, 0, length)) {
-                is Discover -> onDiscover(message, from)
-                is Connect -> onConnect(message, from)
-                is Keepalive -> onKeepalive(message, from)
+                is Discover -> onDiscover(message, from, tcpClient)
+                is Connect -> onConnect(message, from, tcpClient)
+                is Keepalive -> onKeepalive(message, from, tcpClient)
                 is Bye -> onBye(message)
                 else -> Unit // malformed, or a phone-to-PC message type
             }
@@ -287,39 +337,39 @@ class StreamEngine(
 
     // The on* handlers below run on the network thread with [lock] held.
 
-    private fun onDiscover(message: Discover, from: SocketAddress) {
+    private fun onDiscover(message: Discover, from: SocketAddress, tcpClient: UsbTcpClient?) {
         val current = liveSession(System.nanoTime())
         val state = when {
             current == null -> Protocol.PhoneState.READY
             current.pcId == message.pcId -> Protocol.PhoneState.STREAMING
             else -> Protocol.PhoneState.BUSY
         }
-        send(Announce(state, Protocol.SAMPLE_RATE, Protocol.CHANNELS, config.phoneId, config.phoneName), from)
+        send(Announce(state, Protocol.SAMPLE_RATE, Protocol.CHANNELS, config.phoneId, config.phoneName), from, tcpClient)
     }
 
-    private fun onConnect(message: Connect, from: SocketAddress) {
+    private fun onConnect(message: Connect, from: SocketAddress, tcpClient: UsbTcpClient?) {
         if (message.sessionId == 0L) return
         if (micState == MicState.UNAVAILABLE) {
-            send(Reject(message.sessionId, Protocol.RejectReason.MIC_UNAVAILABLE), from)
+            send(Reject(message.sessionId, Protocol.RejectReason.MIC_UNAVAILABLE), from, tcpClient)
             return
         }
         val now = System.nanoTime()
         val current = liveSession(now)
         when {
             current != null && current.pcId != message.pcId ->
-                send(Reject(message.sessionId, Protocol.RejectReason.BUSY), from)
+                send(Reject(message.sessionId, Protocol.RejectReason.BUSY), from, tcpClient)
             current != null && current.sessionId == message.sessionId ->
-                send(acceptFor(message.sessionId), from)
+                send(acceptFor(message.sessionId), from, tcpClient)
             else -> {
                 // READY, or the same PC reconnecting (perhaps from a new port): (re)start the session.
-                send(acceptFor(message.sessionId), from)
-                session = Session(message.sessionId, message.pcId, message.pcName, from, now)
+                send(acceptFor(message.sessionId), from, tcpClient)
+                session = Session(message.sessionId, message.pcId, message.pcName, from, now, tcpClient)
                 stateChanged = true
             }
         }
     }
 
-    private fun onKeepalive(message: Keepalive, from: SocketAddress) {
+    private fun onKeepalive(message: Keepalive, from: SocketAddress, tcpClient: UsbTcpClient?) {
         val now = System.nanoTime()
         val current = liveSession(now)
         if (current != null && current.sessionId == message.sessionId) {
@@ -327,7 +377,7 @@ class StreamEngine(
             current.lossPermille = message.lossPermille
             current.bufferMs = message.bufferMs
         } else {
-            send(Bye(message.sessionId), from)
+            send(Bye(message.sessionId), from, tcpClient)
         }
     }
 
@@ -350,8 +400,12 @@ class StreamEngine(
     private fun acceptFor(sessionId: Long) =
         Accept(sessionId, Protocol.SAMPLE_RATE, Protocol.CHANNELS, Protocol.FRAME_SAMPLES)
 
-    private fun send(message: Message, to: SocketAddress) {
+    private fun send(message: Message, to: SocketAddress, tcpClient: UsbTcpClient? = null) {
         val bytes = message.encode()
+        if (tcpClient != null) {
+            tcpClient.send(bytes, bytes.size)
+            return
+        }
         try {
             transport?.send(bytes, bytes.size, to)
         } catch (_: IOException) {
@@ -360,14 +414,19 @@ class StreamEngine(
     }
 
     private fun shutdown() {
+        val bridgeToClose: UsbTcpBridge?
         synchronized(lock) {
-            session?.let { send(Bye(it.sessionId), it.address) }
+            session?.let { send(Bye(it.sessionId), it.address, it.tcpClient) }
             session = null
             transport?.close()
             transport = null
+            bridgeToClose = usbBridge
+            usbBridge = null
+            usbPort = 0
             stopped = true
             stateChanged = true
         }
+        bridgeToClose?.close()
         dispatchChanges()
     }
 

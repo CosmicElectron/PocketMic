@@ -77,6 +77,20 @@ try {
     Write-Host '==> Zipping the Windows receiver' -ForegroundColor Cyan
     Compress-Archive -Path (Join-Path $PWD 'pc\dist\PocketMicReceiver') -DestinationPath $zipOut
 
+    $assets = @($apkOut, $zipOut)
+    $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+    if (-not $iscc) {
+        $iscc = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    $setupOut = Join-Path $out "PocketMicReceiver-$tag-windows-setup.exe"
+    if ($iscc) {
+        Invoke-Checked 'Windows installer (Inno Setup)' { & $iscc "/DAppVersion=$Version" (Join-Path $PWD 'pc\installer\PocketMicReceiver.iss') }
+        if (Test-Path $setupOut) { $assets += $setupOut }
+    } else {
+        Write-Warning 'Inno Setup (ISCC.exe) not found; skipping Windows installer .exe (install JRSoftware.InnoSetup to include it).'
+    }
+
     git add VERSION pc/pocketmic/__init__.py
     if (git status --porcelain) { Invoke-Checked 'Commit version bump' { git commit -q -m "Release $tag" } }
     Invoke-Checked 'Tag' { git tag -a $tag -m "PocketMic $tag" }
@@ -84,9 +98,10 @@ try {
 
     $notes = @"
 **Phone:** install ``PocketMic-$tag.apk``, or add this repository in [Obtainium](https://github.com/ImranR98/Obtainium) to get updates automatically.
-**PC:** unzip ``PocketMicReceiver-$tag-windows.zip`` and run ``PocketMicReceiver.exe``. Needs [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
+**PC (Windows):** run ``PocketMicReceiver-$tag-windows-setup.exe`` (installer) or unzip ``PocketMicReceiver-$tag-windows.zip`` (portable) and run ``PocketMicReceiver.exe``. Needs [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
+**PC (Linux / macOS):** run from source (`pc/README.md`).
 "@
-    Invoke-Checked 'GitHub release' { gh release create $tag $apkOut $zipOut --title "PocketMic $tag" --notes $notes --generate-notes }
+    Invoke-Checked 'GitHub release' { gh release create $tag @assets --title "PocketMic $tag" --notes $notes --generate-notes }
     Write-Host "Released $tag" -ForegroundColor Green
 }
 finally {

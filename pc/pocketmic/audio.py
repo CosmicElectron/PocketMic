@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from .dsp import VoiceProcessor
 from .protocol import seq_add, seq_diff, seq_newer
 
 FADE_SAMPLES = 240           # 5 ms at 48 kHz: fade-in after a gap, crossfade after skipping audio
@@ -453,7 +454,9 @@ class AudioEngine:
     """
 
     def __init__(self, latency_ms: int = 70, gain: float = 1.0, muted: bool = False,
-                 clock: Callable[[], float] = time.perf_counter):
+                 clock: Callable[[], float] = time.perf_counter,
+                 noise_suppression: str = "off", high_pass_filter: bool = False,
+                 auto_gain: bool = False):
         self._lock = threading.Lock()
         self._clock = clock
         self._latency_ms = latency_ms
@@ -467,6 +470,9 @@ class AudioEngine:
         self._ending = False        # session over; the next render fades out instead of cutting off
         self._controller = DriftController()
         self._limiter = SoftLimiter()
+        self._voice = VoiceProcessor(noise_suppression=noise_suppression,
+                                     high_pass_filter=high_pass_filter,
+                                     auto_gain=auto_gain)
         self._phone_muted = False
         self._last_arrival = 0.0
         self._resampler_pending = 0.0
@@ -511,6 +517,7 @@ class AudioEngine:
             self._phone_muted = False
             self._resampler_pending = 0.0
             self._controller.pause()
+            self._voice.reset()
 
     def end_session(self) -> None:
         with self._lock:
@@ -528,6 +535,13 @@ class AudioEngine:
 
     def set_muted(self, muted: bool) -> None:
         self._muted = muted
+
+    def set_voice_processing(self, *, noise_suppression: Optional[str] = None,
+                             high_pass_filter: Optional[bool] = None,
+                             auto_gain: Optional[bool] = None) -> None:
+        self._voice.configure(noise_suppression=noise_suppression,
+                              high_pass_filter=high_pass_filter,
+                              auto_gain=auto_gain)
 
     def _ms_to_samples(self, ms: float) -> int:
         return int(round(ms * self._in_rate / 1000))
@@ -591,6 +605,8 @@ class AudioEngine:
         while resampler.missing(n, step) > 0:
             with self._lock:
                 frame = jb.next_frame()
+            if self._voice.enabled:
+                frame = self._voice.process(frame, in_rate)
             resampler.append(frame)
         out = resampler.process(n, step)
         self._resampler_pending = resampler.pending()

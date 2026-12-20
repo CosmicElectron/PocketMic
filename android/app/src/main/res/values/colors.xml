@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="brand_primary">#FF006A60</color>
+    <color name="brand_primary">#FF00796B</color>
     <color name="brand_on_primary">#FFFFFFFF</color>
-    <color name="brand_primary_container">#FF9EF2E4</color>
-    <color name="brand_on_primary_container">#FF00201C</color>
-    <color name="launcher_background">#FF006A60</color>
+    <color name="brand_primary_container">#FFCCFBF1</color>
+    <color name="brand_on_primary_container">#FF042F2E</color>
+    <color name="launcher_background">#FF00796B</color>
+
+    <color name="screen_background">#FFF4F6F8</color>
+    <color name="card_surface">#FFFFFFFF</color>
+    <color name="card_stroke">#FFE2E8F0</color>
+    <color name="status_streaming">#FF10B981</color>
+    <color name="status_waiting">#FFF59E0B</color>
+    <color name="status_off">#FF64748B</color>
+    <color name="status_error">#FFDC2626</color>
 </resources>

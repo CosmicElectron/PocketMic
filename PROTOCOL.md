@@ -15,11 +15,16 @@ marked Public. Android has no inbound firewall, so the phone can listen freely.
 
 ## Transport
 
-- UDP, IPv4. Phone binds `0.0.0.0:50505` (port configurable on both sides).
+- **Wi-Fi / USB tethering (UDP, IPv4):** Phone binds `0.0.0.0:50505` (port configurable on both sides).
 - The PC uses **one** UDP socket (bound to `0.0.0.0:0`, broadcast enabled) for
   discovery, control and audio, so every reply matches the flow it opened.
 - The phone sends everything (ANNOUNCE, ACCEPT, REJECT, AUDIO, BYE) **from its
   listening socket** to the exact `ip:port` the PC's packet came from.
+- **Direct USB via ADB (framed TCP on loopback):** While running, the phone also listens on
+  `127.0.0.1:<port>` (loopback only, never exposed on Wi-Fi). When the PC tunnels to it with
+  `adb forward tcp:<local> tcp:<port>`, both sides exchange the exact same Protocol v1 packets
+  prefixed with a 2-byte little-endian unsigned length (`u16 length` + packet bytes) with
+  `TCP_NODELAY` enabled.
 - All integers are **little-endian**. Strings are `u8 length` + UTF-8 bytes,
   at most 64 bytes (truncate on a UTF-8 character boundary).
 - Receivers must ignore packets that are too short, have a bad magic, or have

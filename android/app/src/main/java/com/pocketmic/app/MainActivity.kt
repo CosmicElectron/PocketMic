@@ -1,11 +1,16 @@
 package com.pocketmic.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.ArrayAdapter
 import androidx.activity.enableEdgeToEdge
@@ -32,7 +37,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var settings: AppSettings
     private lateinit var wifiMonitor: WifiAddressMonitor
-    private var wifiAddress: String? = null
+    private lateinit var micDeviceMonitor: MicDeviceMonitor
+    private var endpoints: List<LocalEndpoint> = emptyList()
+    private var micOptions: List<MicInputOption> = emptyList()
     private var dialog: AlertDialog? = null
     private val statusListener: (MicStatus) -> Unit = { render(it) }
 
@@ -63,9 +70,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         settings = AppSettings(this)
-        wifiMonitor = WifiAddressMonitor(this) { address ->
-            wifiAddress = address
+        wifiMonitor = WifiAddressMonitor(this) { updated ->
+            endpoints = updated
             render(AppState.status)
+        }
+        micDeviceMonitor = MicDeviceMonitor(this, getString(R.string.mic_input_auto)) { options ->
+            updateMicInputSpinner(options)
         }
 
         binding.micModeSpinner.adapter = ArrayAdapter.createFromResource(
@@ -73,6 +83,9 @@ class MainActivity : AppCompatActivity() {
             R.array.mic_modes,
             android.R.layout.simple_spinner_item,
         ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+
+        updateMicInputSpinner(micDeviceMonitor.currentOptions())
+
         // On recreation (e.g. rotation) the views restore what the user had typed.
         if (savedInstanceState == null) {
             binding.phoneNameInput.setText(settings.phoneName)
@@ -83,6 +96,8 @@ class MainActivity : AppCompatActivity() {
 
         binding.startButton.setOnClickListener { onStartStopClicked() }
         binding.muteButton.setOnClickListener { toggleMute() }
+        binding.copyAddressButton.setOnClickListener { copyPrimaryAddress() }
+        binding.batteryButton.setOnClickListener { openBatterySettings() }
         binding.portInput.doAfterTextChanged {
             binding.portLayout.error = null
             render(AppState.status)
@@ -93,6 +108,13 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         AppState.addListener(statusListener)
         wifiMonitor.start()
+        micDeviceMonitor.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        wifiMonitor.refresh()
+        refreshBatteryBanner()
     }
 
     override fun onPause() {
@@ -109,6 +131,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         AppState.removeListener(statusListener)
         wifiMonitor.stop()
+        micDeviceMonitor.stop()
         super.onStop()
     }
 
@@ -118,6 +141,25 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private fun updateMicInputSpinner(options: List<MicInputOption>) {
+        val previousKey = micOptions.getOrNull(binding.micInputSpinner.selectedItemPosition)?.key
+            ?: settings.preferredMicKey
+        micOptions = options
+        binding.micInputSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_item,
+            options.map { it.label },
+        ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        val targetIndex = options.indexOfFirst { it.key == previousKey }.takeIf { it >= 0 } ?: 0
+        binding.micInputSpinner.setSelection(targetIndex)
+    }
+
+    private fun refreshBatteryBanner() {
+        val pm = getSystemService(PowerManager::class.java)
+        val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        binding.batteryCard.isVisible = !ignoring
+    }
+
     private fun render(status: MicStatus) {
         val running = status.running
         val engine = status.engine.takeIf { running }
@@ -125,6 +167,8 @@ class MainActivity : AppCompatActivity() {
         binding.statusText.text = when {
             !running -> getString(R.string.status_off)
             engine == null || engine.state == EngineState.STARTING -> getString(R.string.status_starting)
+            engine.state == EngineState.STREAMING && engine.overUsb ->
+                getString(R.string.status_streaming_usb, engine.pcName)
             engine.state == EngineState.STREAMING -> getString(R.string.status_streaming, engine.pcName)
             else -> getString(R.string.status_waiting)
         }
@@ -140,23 +184,70 @@ class MainActivity : AppCompatActivity() {
         binding.errorText.text = error
         binding.errorText.isVisible = error != null
 
+        val badgeColorRes = when {
+            error != null -> R.color.status_error
+            !running -> R.color.status_off
+            engine?.state == EngineState.STREAMING -> R.color.status_streaming
+            else -> R.color.status_waiting
+        }
+        binding.statusDot.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, badgeColorRes))
+        binding.statusBadgeText.text = when {
+            !running -> getString(R.string.status_off)
+            engine?.state == EngineState.STREAMING ->
+                getString(if (engine.muted) R.string.badge_muted else R.string.badge_live)
+            else -> getString(R.string.badge_ready)
+        }
+
         val port = engine?.port?.takeIf { it != 0 }
             ?: binding.portInput.text?.toString()?.toIntOrNull()
             ?: settings.port
-        binding.addressText.text = wifiAddress
-            ?.let { getString(R.string.address_format, it, port) }
-            ?: getString(R.string.address_unknown)
-        binding.wifiWarning.isVisible = wifiAddress == null
+        if (endpoints.isEmpty()) {
+            binding.addressText.text = getString(R.string.address_unknown)
+            binding.copyAddressButton.isVisible = false
+        } else {
+            binding.addressText.text = endpoints.joinToString("\n") { ep ->
+                getString(R.string.address_format, ep.kind, ep.ip, port)
+            }
+            binding.copyAddressButton.isVisible = true
+        }
+        binding.wifiWarning.isVisible = endpoints.isEmpty()
 
         binding.startButton.setText(if (running) R.string.stop else R.string.start)
+        binding.startButton.setIconResource(if (running) R.drawable.ic_stop else R.drawable.ic_mic)
         binding.muteButton.isEnabled = running
-        binding.muteButton.setText(if (engine?.muted == true) R.string.unmute else R.string.mute)
-        binding.levelMeter.progress = meterPercent(engine?.level ?: 0f)
+        val muted = engine?.muted == true
+        binding.muteButton.setText(if (muted) R.string.unmute else R.string.mute)
+        binding.muteButton.setIconResource(if (muted) R.drawable.ic_mic else R.drawable.ic_mic_off)
+
+        val level = engine?.level ?: 0f
+        binding.levelMeter.progress = meterPercent(level)
+        binding.levelDbText.text = formatDb(level)
         binding.statsText.text = statsText(engine)
 
+        binding.settingsHint.isVisible = running
+        binding.micInputSpinner.isEnabled = !running
         binding.micModeSpinner.isEnabled = !running
         binding.phoneNameLayout.isEnabled = !running
         binding.portLayout.isEnabled = !running
+    }
+
+    private fun copyPrimaryAddress() {
+        val primary = endpoints.firstOrNull() ?: return
+        val port = AppState.status.engine?.port?.takeIf { it != 0 }
+            ?: binding.portInput.text?.toString()?.toIntOrNull()
+            ?: settings.port
+        val text = "${primary.ip}:$port"
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("PocketMic address", text))
+        Snackbar.make(binding.root, getString(R.string.copied_address, text), Snackbar.LENGTH_SHORT).show()
+    }
+
+    private fun openBatterySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            openAppSettings()
+        }
     }
 
     private fun statsText(engine: EngineSnapshot?): String {
@@ -172,6 +263,12 @@ class MainActivity : AppCompatActivity() {
         if (level <= 0f) return 0
         val db = 20 * log10(level)
         return ((db - METER_FLOOR_DB) / -METER_FLOOR_DB * 100).roundToInt().coerceIn(0, 100)
+    }
+
+    private fun formatDb(level: Float): String {
+        if (level <= 1e-4f) return getString(R.string.level_silent)
+        val db = (20 * log10(level)).roundToInt().coerceIn(-60, 0)
+        return getString(R.string.level_db, db)
     }
 
     private fun onStartStopClicked() {
@@ -248,6 +345,7 @@ class MainActivity : AppCompatActivity() {
     private fun saveSettings(reportErrors: Boolean): Boolean {
         settings.phoneName = binding.phoneNameInput.text?.toString().orEmpty()
         settings.micMode = MicMode.entries[binding.micModeSpinner.selectedItemPosition]
+        settings.preferredMicKey = micOptions.getOrNull(binding.micInputSpinner.selectedItemPosition)?.key.orEmpty()
         val port = binding.portInput.text?.toString()?.trim()?.toIntOrNull()
         if (port == null || !AppSettings.isValidPort(port)) {
             if (reportErrors) {

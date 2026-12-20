@@ -5,6 +5,7 @@
 # PC receiver build output
 pc/build/
 pc/dist/
+pc/installer/winget/
 
 # Python
 __pycache__/

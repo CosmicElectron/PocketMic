@@ -12,7 +12,7 @@ Thanks for your interest in improving PocketMic! Bug reports, documentation fixe
 | Path | Description |
 |---|---|
 | [`android/`](android/) | Android phone app (Kotlin, Android SDK 36, minSdk 26) |
-| [`pc/`](pc/) | Windows PC receiver (Python 3.10–3.13, tkinter, PyAudio, numpy, PyInstaller) |
+| [`pc/`](pc/) | Cross-platform desktop receiver (Python 3.10–3.13, PySide6, PyAudio, numpy, WebRTC APM, PyInstaller, Inno Setup) |
 | [`PROTOCOL.md`](PROTOCOL.md) | PocketMic wire protocol v1 specification and test vectors |
 | [`release.ps1`](release.ps1) | Maintainer release script (version bump, tests, signed APK, Windows zip, GitHub release) |
 

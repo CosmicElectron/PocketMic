@@ -1,10 +1,15 @@
 <resources>
     <string name="app_name">PocketMic</string>
+    <string name="app_subtitle">Wireless &amp; USB PC Microphone</string>
 
     <string name="status_off">Off</string>
     <string name="status_starting">Starting…</string>
     <string name="status_waiting">Waiting for PC…</string>
     <string name="status_streaming">Streaming to %1$s</string>
+    <string name="status_streaming_usb">Streaming to %1$s (USB)</string>
+    <string name="badge_ready">Ready</string>
+    <string name="badge_live">Live</string>
+    <string name="badge_muted">Muted</string>
 
     <string name="error_mic_unavailable">Microphone unavailable. Another app may be using it, or access was blocked. PocketMic keeps retrying.</string>
     <string name="error_mic_silenced">A call or another app is using the microphone, or microphone access is switched off, so your PC hears silence. Sound comes back by itself once the microphone is free.</string>
@@ -12,9 +17,17 @@
     <string name="error_service_start">Android did not let PocketMic start the microphone (%1$s). Open PocketMic and tap Start again.</string>
     <string name="error_port">Use a port in the range %1$d–%2$d</string>
 
-    <string name="address_format">This phone: %1$s, port %2$d</string>
-    <string name="address_unknown">This phone: no Wi-Fi address</string>
-    <string name="wifi_warning">This phone is not on Wi-Fi. Connect it to the same Wi-Fi network as your PC.</string>
+    <string name="connection_section">CONNECTION</string>
+    <string name="address_format">%1$s: %2$s:%3$d</string>
+    <string name="address_unknown">No Wi-Fi or USB tether address</string>
+    <string name="copy_address">Copy</string>
+    <string name="copied_address">Copied %1$s</string>
+    <string name="wifi_warning">Connect to the same Wi-Fi network as your PC, turn on USB Tethering, or use Connect USB (ADB) in the PC app.</string>
+    <string name="connection_hint">The PC app finds this phone automatically on Wi-Fi or USB tethering. Direct USB (ADB) also works when started.</string>
+
+    <string name="battery_title">Keep streaming with screen off</string>
+    <string name="battery_message">Battery optimisation is on for PocketMic, which can stop audio after the screen locks. Set PocketMic to Unrestricted for long sessions.</string>
+    <string name="battery_action">Battery settings</string>
 
     <string name="start">Start</string>
     <string name="stop">Stop</string>
@@ -22,14 +35,18 @@
     <string name="unmute">Unmute</string>
 
     <string name="level_label">Input level</string>
+    <string name="level_db">%1$d dB</string>
+    <string name="level_silent">-∞ dB</string>
     <string name="stats_idle">No PC connected</string>
-    <string name="stats_format">Packets sent: %1$d · Loss: %2$s · PC buffer: %3$s</string>
+    <string name="stats_format">Packets: %1$d · Loss: %2$s · Buffer: %3$s</string>
     <string name="stats_loss">%1$.1f%%</string>
     <string name="stats_buffer">%1$d ms</string>
     <string name="stats_unknown">–</string>
 
-    <string name="settings_title">Settings</string>
-    <string name="settings_hint">Settings can be changed while PocketMic is off.</string>
+    <string name="settings_title">SETTINGS</string>
+    <string name="settings_hint">Stop streaming to change microphone, name, or port settings.</string>
+    <string name="mic_input_label">Microphone input</string>
+    <string name="mic_input_auto">Automatic (default)</string>
     <string name="mic_mode_label">Microphone mode</string>
     <string-array name="mic_modes">
         <item>Standard</item>
@@ -38,10 +55,9 @@
     </string-array>
     <string name="phone_name_hint">Phone name (shown on the PC)</string>
     <string name="port_hint">Port</string>
-    <string name="help_text">On your PC, open PocketMic: it finds this phone automatically when both are on the same Wi-Fi. If it does not, type the address shown above into the PC app. In your PC apps, choose \"CABLE Output\" as the microphone.</string>
 
     <string name="permission_title">Allow microphone access</string>
-    <string name="permission_rationale">PocketMic sends this phone\'s microphone to your PC over Wi-Fi, so it needs microphone access.</string>
+    <string name="permission_rationale">PocketMic sends this phone\'s microphone to your PC over Wi-Fi or USB, so it needs microphone access.</string>
     <string name="permission_continue">Continue</string>
     <string name="mic_permission_denied">PocketMic cannot stream without microphone access.</string>
     <string name="permission_settings_title">Microphone access is off</string>

@@ -52,8 +52,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  pc:
-    name: PC Receiver (tests, PyInstaller build)
+  pc-windows:
+    name: PC Receiver (Windows tests, exe, installer)
     runs-on: windows-latest
     steps:
       - name: Check out source
@@ -73,6 +73,8 @@ jobs:
 
       - name: Run PC receiver tests
         working-directory: pc
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q -p no:cacheprovider tests
 
       - name: Build Windows receiver executable
@@ -80,12 +82,83 @@ jobs:
         shell: cmd
         run: build_exe.bat
 
-      - name: Verify built executable exists
+      - name: Verify executable and compile Inno Setup installer
         shell: pwsh
         run: |
           if (-not (Test-Path pc/dist/PocketMicReceiver/PocketMicReceiver.exe)) {
             throw "PocketMicReceiver.exe was not produced"
           }
+          $version = (Get-Content VERSION -Raw).Trim()
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+          if (-not $iscc) {
+            $iscc = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if ($iscc) {
+            & $iscc "/DAppVersion=$version" pc\installer\PocketMicReceiver.iss
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup build failed" }
+            $setup = "release\PocketMicReceiver-v$version-windows-setup.exe"
+            if (-not (Test-Path $setup)) { throw "Installer not created: $setup" }
+            .\pc\installer\generate_winget.ps1 -Version $version -InstallerPath $setup
+          }
+
+  pc-linux:
+    name: PC Receiver (Linux tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install PortAudio and Qt offscreen runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y portaudio19-dev libegl1 libxkbcommon0 libxcb-cursor0 libgl1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pc/requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pc/requirements-dev.txt
+
+      - name: Run PC receiver tests
+        working-directory: pc
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q -p no:cacheprovider tests
+
+  pc-macos:
+    name: PC Receiver (macOS tests)
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Install PortAudio
+        run: brew install portaudio
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pc/requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          CFLAGS="-I$(brew --prefix portaudio)/include" LDFLAGS="-L$(brew --prefix portaudio)/lib" pip install -r pc/requirements-dev.txt
+
+      - name: Run PC receiver tests
+        working-directory: pc
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q -p no:cacheprovider tests
 
   interop:
     name: Interop (Kotlin engine vs Python receiver)

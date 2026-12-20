@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from PIL import Image, ImageDraw
 
-GREEN = "#2e9e4f"   # connected
-GREY = "#7a7f87"    # searching
-RED = "#d64545"     # muted
-BLUE = "#2f6fd0"    # application icon
+GREEN = "#10B981"   # connected
+AMBER = "#F59E0B"   # connecting / found
+GREY = "#64748B"    # searching
+RED = "#EF4444"     # muted / error
+TEAL = "#00796B"    # unified brand icon (matches Android Material 3 teal)
+BLUE = TEAL         # backwards-compatible alias
 
 
 def make_icon(color: str, size: int = 64) -> Image.Image:
@@ -26,5 +28,5 @@ def make_icon(color: str, size: int = 64) -> Image.Image:
 
 
 def save_ico(path) -> None:
-    make_icon(BLUE, 256).save(path, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
+    make_icon(TEAL, 256).save(path, format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
                                                          (64, 64), (128, 128), (256, 256)])

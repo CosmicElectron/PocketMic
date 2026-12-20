@@ -96,17 +96,19 @@ release the microphone; while off, the phone is silent on the network.
 | File | Role |
 |------|------|
 | `protocol/Protocol.kt` | Message encode/decode, strict length checks, sequence numbers (pure Kotlin) |
-| `engine/StreamEngine.kt` | Session state machine, discovery replies, audio sending, socket recovery (pure Kotlin) |
+| `engine/StreamEngine.kt` | Session state machine, discovery replies, audio sending, socket recovery, USB TCP routing (pure Kotlin) |
+| `engine/UsbTcpBridge.kt` | Loopback-only (`127.0.0.1:<port>`) framed TCP server for ADB USB connections (pure Kotlin) |
 | `engine/UdpTransport.kt` | The non-blocking UDP socket the engine listens and sends on (pure Kotlin) |
-| `MicCapture.kt` | `AudioRecord` capture thread feeding the engine 480-sample frames; detects silencing |
+| `MicCapture.kt` | `AudioRecord` capture thread feeding the engine 480-sample frames; preferred mic routing & silencing detection |
+| `MicDeviceMonitor.kt` | Enumerates built-in, wired headset, USB-C, and Bluetooth microphone inputs with live hot-plug updates |
 | `MicService.kt` | Microphone foreground service, notification, engine lifecycle |
 | `StreamLocks.kt` | Wake, Wi-Fi and multicast locks that keep streaming alive with the screen off |
-| `WifiBinding.kt` | Keeps the app's sockets on the Wi-Fi network while streaming |
-| `MainActivity.kt` | UI: start/stop, status, address, level meter, stats, settings, permissions |
+| `WifiBinding.kt` | Keeps the app's sockets on the Wi-Fi network while Wi-Fi is active (leaves unbound for USB tethering/hotspot) |
+| `MainActivity.kt` | Material 3 card UI: start/stop, mute, level meter, tap-to-copy address, battery optimisation card, mic picker, settings |
 | `MicPermission.kt` | When Start asks for the microphone, explains, or sends the user to Settings |
 | `AppState.kt` | Main-thread state holder between the service and the UI |
-| `AppSettings.kt` | Settings and the persistent random `phone_id` |
-| `WifiAddressMonitor.kt` | Tracks the phone's Wi-Fi IPv4 address for display |
+| `AppSettings.kt` | Settings (name, port, mic mode, preferred mic) and the persistent random `phone_id` |
+| `WifiAddressMonitor.kt` | Tracks the phone's Wi-Fi, USB tethering, and hotspot IPv4 addresses for display |
 
 The protocol and engine have no Android dependencies, so `testDebugUnitTest` exercises them over
 real UDP on `127.0.0.1` (ephemeral ports), including every PROTOCOL.md test vector, along with

@@ -1,4 +1,4 @@
-"""Persistent receiver settings, stored as JSON in %APPDATA%/PocketMic/settings.json."""
+"""Persistent receiver settings, stored as JSON in an OS-standard config directory."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import logging
 import os
 import secrets
 import socket
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -19,7 +20,17 @@ from . import protocol
 log = logging.getLogger(__name__)
 
 SETTINGS_ENV = "POCKETMIC_SETTINGS"
-DEFAULT_DEVICE = "CABLE Input"
+
+
+def default_device_for_platform(platform: str = sys.platform) -> str:
+    if platform == "win32":
+        return "CABLE Input"
+    if platform == "darwin":
+        return "BlackHole"
+    return "PocketMic"
+
+
+DEFAULT_DEVICE = default_device_for_platform()
 
 READ_TRIES = 5              # a settings file another program holds open is retried for about 1 s
 READ_RETRY_S = 0.2
@@ -28,10 +39,19 @@ LATENCY_PRESETS_MS = {"low": 40, "normal": 70, "high": 150}
 DEFAULT_LATENCY = "normal"
 MAX_GAIN_PERCENT = 400
 
+NOISE_SUPPRESSION_LEVELS = ("off", "low", "moderate", "high", "very_high")
+DEFAULT_NOISE_SUPPRESSION = "off"
 
-def default_path() -> Path:
-    appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    return Path(appdata) / "PocketMic" / "settings.json"
+
+def default_path(platform: str = sys.platform) -> Path:
+    if platform == "win32":
+        appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(appdata) / "PocketMic" / "settings.json"
+    if platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "PocketMic" / "settings.json"
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".config"
+    return base / "pocketmic" / "settings.json"
 
 
 def settings_path() -> Path:
@@ -64,6 +84,10 @@ class Settings:
     gain_percent: int = 100
     muted: bool = False
     port: int = protocol.DEFAULT_PORT
+    noise_suppression: str = DEFAULT_NOISE_SUPPRESSION
+    high_pass_filter: bool = False
+    auto_gain: bool = False
+    mute_hotkey: str = ""
     start_with_windows: bool = False
     start_minimized: bool = False
     close_to_tray: bool = True
@@ -82,6 +106,8 @@ def _valid(name: str, value) -> bool:
         return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_GAIN_PERCENT
     if name == "latency":
         return value in LATENCY_PRESETS_MS
+    if name == "noise_suppression":
+        return value in NOISE_SUPPRESSION_LEVELS
     if name == "pc_name":
         return isinstance(value, str) and value.strip() != ""
     default = getattr(Settings(), name)

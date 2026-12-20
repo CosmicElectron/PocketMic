@@ -35,6 +35,11 @@ class AppSettings(context: Context) {
         get() = MicMode.entries.firstOrNull { it.name == prefs.getString(KEY_MIC_MODE, null) } ?: MicMode.STANDARD
         set(value) = prefs.edit { putString(KEY_MIC_MODE, value.name) }
 
+    /** Preferred input device key from [MicDeviceMonitor], or blank for Automatic. */
+    var preferredMicKey: String
+        get() = prefs.getString(KEY_PREFERRED_MIC, null).orEmpty()
+        set(value) = prefs.edit { putString(KEY_PREFERRED_MIC, value.trim()) }
+
     companion object {
         /** Unprivileged apps cannot bind below 1024. */
         const val MIN_PORT = 1024
@@ -47,6 +52,7 @@ class AppSettings(context: Context) {
         private const val KEY_PHONE_NAME = "phone_name"
         private const val KEY_PORT = "port"
         private const val KEY_MIC_MODE = "mic_mode"
+        private const val KEY_PREFERRED_MIC = "preferred_mic"
         private val ID_LOCK = Any()
 
         private fun newPhoneId(): Long {

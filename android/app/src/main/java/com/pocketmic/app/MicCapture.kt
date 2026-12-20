@@ -25,7 +25,11 @@ import java.util.concurrent.TimeUnit
  * record is recreated and the sink is told when the mic goes away and comes back. The sink is
  * also told when Android silences the record (see [isSilenced]).
  */
-class MicCapture(context: Context, private val mode: MicMode) : AudioSource {
+class MicCapture(
+    context: Context,
+    private val mode: MicMode,
+    private val preferredMicKey: String = "",
+) : AudioSource {
     private val appContext = context.applicationContext
     private val stopSignal = CountDownLatch(1)
     private var thread: Thread? = null
@@ -126,6 +130,10 @@ class MicCapture(context: Context, private val mode: MicMode) : AudioSource {
             Log.w(TAG, "AudioRecord failed to initialise")
             record.release()
             return null
+        }
+        val preferred = MicDeviceMonitor.findByKey(appContext, preferredMicKey)
+        if (preferred != null) {
+            record.preferredDevice = preferred
         }
         return record
     }

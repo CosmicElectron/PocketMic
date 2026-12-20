@@ -14,6 +14,7 @@ import logging
 import queue
 import select
 import socket
+import struct
 import sys
 import threading
 import time
@@ -103,6 +104,7 @@ class NetStatus:
     last_phone_ip: str = ""
     auto_connect: bool = True
     local_port: int = 0
+    transport: str = "udp"           # "udp" (Wi-Fi / USB tethering) or "tcp" (USB ADB tunnel)
 
 
 class NetEvent(Enum):
@@ -116,6 +118,27 @@ def valid_ipv4(text: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def parse_host_port(text: str, default_port: int) -> tuple[str, int]:
+    """Parse 'IP' or 'IP:port' into (ipv4, port), raising ValueError if invalid."""
+    raw = text.strip()
+    if not raw:
+        raise ValueError("empty address")
+    if ":" in raw:
+        host, port_s = raw.rsplit(":", 1)
+        host = host.strip()
+        try:
+            port = int(port_s.strip())
+        except ValueError as exc:
+            raise ValueError(f"invalid port in {text!r}") from exc
+        if not 1 <= port <= 65535:
+            raise ValueError(f"port out of range: {port}")
+    else:
+        host, port = raw, default_port
+    if not valid_ipv4(host):
+        raise ValueError(f"not an IPv4 address: {host!r}")
+    return host, port
 
 
 def broadcast_addresses() -> list[str]:
@@ -187,6 +210,10 @@ class NetClient:
         self._thread: Optional[threading.Thread] = None
         self._sock: Optional[socket.socket] = None
         self._reopen_at = 0.0
+        self._tcp_sock: Optional[socket.socket] = None
+        self._tcp_peer: Optional[tuple[str, int]] = None
+        self._tcp_rx = bytearray()
+        self._tcp_tx = bytearray()
 
         self._link = Link.SEARCHING
         self._notice = Notice.NONE
@@ -240,10 +267,23 @@ class NetClient:
     def connect_phone(self, phone_id: int) -> None:
         self._commands.put(lambda: self._user_connect_phone(phone_id))
 
-    def connect_ip(self, ip: str) -> None:
+    def connect_ip(self, ip: str, port: Optional[int] = None) -> None:
         if not valid_ipv4(ip):
             raise ValueError(f"not an IPv4 address: {ip!r}")
-        self._commands.put(lambda: self._user_connect_ip(ip.strip()))
+        if port is not None and not 1 <= port <= 65535:
+            raise ValueError(f"port out of range: {port}")
+        self._commands.put(lambda: self._user_connect_ip(ip.strip(), port))
+
+    def connect_tcp(self, host: str, port: int, label: str = "USB phone") -> None:
+        """Connect to a phone over a framed TCP tunnel (e.g. adb forward to 127.0.0.1)."""
+        if not valid_ipv4(host) or not 1 <= port <= 65535:
+            raise ValueError(f"invalid TCP target: {host}:{port}")
+        self._commands.put(lambda: self._user_connect_tcp(host, port, label))
+
+    def set_port(self, port: int) -> None:
+        if not 1 <= port <= 65535:
+            raise ValueError(f"port out of range: {port}")
+        self._commands.put(lambda: self._set_port(port))
 
     def disconnect(self) -> None:
         self._commands.put(self._user_disconnect)
@@ -272,6 +312,7 @@ class NetClient:
                     self._stop.wait(POLL_S)
         finally:
             self._end_session(send_bye=True, notice=Notice.NONE, publish=False)
+            self._close_tcp()
             self._close_socket()
 
     def _run_commands(self) -> None:
@@ -323,16 +364,29 @@ class NetClient:
         self._maybe_auto_connect(now)
 
     def _receive(self, timeout: float) -> None:
-        sock = self._sock
-        if sock is None:
+        rlist = [s for s in (self._sock, self._tcp_sock) if s is not None]
+        wlist = [self._tcp_sock] if (self._tcp_sock is not None and self._tcp_tx) else []
+        if not rlist:
             self._stop.wait(timeout)
             return
         try:
-            readable, _, _ = select.select([sock], [], [], timeout)
+            readable, writable, _ = select.select(rlist, wlist, [], timeout)
         except (OSError, ValueError) as exc:
-            self._socket_failed(exc)
+            if self._tcp_sock is not None:
+                self._tcp_failed(exc)
+            else:
+                self._socket_failed(exc)
             return
-        if not readable:
+        if self._tcp_sock in writable:
+            self._flush_tcp()
+        if self._sock in readable:
+            self._receive_udp()
+        if self._tcp_sock in readable:
+            self._receive_tcp()
+
+    def _receive_udp(self) -> None:
+        sock = self._sock
+        if sock is None:
             return
         for _ in range(256):
             try:
@@ -345,6 +399,72 @@ class NetClient:
                 self._socket_failed(exc)
                 return
             self._handle(data, addr, time.monotonic())
+
+    def _receive_tcp(self) -> None:
+        tcp = self._tcp_sock
+        peer = self._tcp_peer
+        if tcp is None or peer is None:
+            return
+        for _ in range(64):
+            try:
+                chunk = tcp.recv(65536)
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError as exc:
+                self._tcp_failed(exc)
+                return
+            if not chunk:
+                self._tcp_failed(EOFError("USB connection closed"))
+                return
+            self._tcp_rx.extend(chunk)
+        now = time.monotonic()
+        buf = self._tcp_rx
+        offset = 0
+        while len(buf) - offset >= 2:
+            frame_len = struct.unpack_from("<H", buf, offset)[0]
+            if frame_len == 0 or frame_len > 65535:
+                self._tcp_failed(ValueError(f"invalid TCP frame length {frame_len}"))
+                return
+            if len(buf) - offset - 2 < frame_len:
+                break
+            packet = bytes(buf[offset + 2:offset + 2 + frame_len])
+            offset += 2 + frame_len
+            self._handle(packet, peer, now)
+        if offset:
+            del buf[:offset]
+
+    def _flush_tcp(self) -> None:
+        tcp = self._tcp_sock
+        if tcp is None or not self._tcp_tx:
+            return
+        try:
+            sent = tcp.send(self._tcp_tx)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError as exc:
+            self._tcp_failed(exc)
+            return
+        if sent:
+            del self._tcp_tx[:sent]
+
+    def _close_tcp(self) -> None:
+        if self._tcp_sock is not None:
+            try:
+                self._tcp_sock.close()
+            except OSError:
+                pass
+            self._tcp_sock = None
+        self._tcp_peer = None
+        self._tcp_rx.clear()
+        self._tcp_tx.clear()
+
+    def _tcp_failed(self, exc: Exception) -> None:
+        log.info("USB TCP connection ended: %s", exc)
+        self._close_tcp()
+        if self._link is not Link.SEARCHING:
+            self._end_session(send_bye=False, notice=Notice.CONNECTION_LOST)
+        else:
+            self._publish_status()
 
     # -- socket ------------------------------------------------------------------------------
 
@@ -387,6 +507,11 @@ class NetClient:
             self._publish_status()
 
     def _send(self, data: bytes, addr: tuple[str, int]) -> None:
+        if self._tcp_sock is not None and self._tcp_peer == addr:
+            self._tcp_tx.extend(struct.pack("<H", len(data)))
+            self._tcp_tx.extend(data)
+            self._flush_tcp()
+            return
         if self._sock is None:
             return
         try:
@@ -478,11 +603,12 @@ class NetClient:
         self._last_audio = now
         self._next_keepalive = now + KEEPALIVE_INTERVAL_S
         self._highest_seq = None
-        self._last_phone_ip = addr[0]
+        if self._tcp_sock is None:
+            self._last_phone_ip = addr[0]
         if self._target.phone_id:
             self._last_phone_id = self._target.phone_id
-        log.info("Connected to %s (%s:%d), session %08x", self._target.name, addr[0], addr[1],
-                 self._session_id)
+        log.info("Connected to %s (%s:%d via %s), session %08x", self._target.name, addr[0], addr[1],
+                 "USB" if self._tcp_sock is not None else "UDP", self._session_id)
         self._publish_status()
 
     # -- session management ------------------------------------------------------------------
@@ -504,6 +630,10 @@ class NetClient:
             return
         if send_bye and self._target is not None:
             self._send(p.encode(p.Bye(self._session_id)), (self._target.ip, self._target.port))
+            if self._tcp_sock is not None:
+                self._flush_tcp()
+        if self._tcp_sock is not None:
+            self._close_tcp()
         if self._link is Link.CONNECTED:
             self._engine.end_session()
         if self._target is not None and notice in (Notice.PHONE_ENDED, Notice.CONNECTION_LOST,
@@ -563,9 +693,38 @@ class NetClient:
             return
         self._user_connect(phone)
 
-    def _user_connect_ip(self, ip: str) -> None:
-        known = next((ph for ph in self._phones.values() if ph.ip == ip and ph.port == self._port), None)
-        self._user_connect(known or Phone(0, ip, ip, self._port, p.PhoneState.READY))
+    def _user_connect_ip(self, ip: str, port: Optional[int] = None) -> None:
+        target_port = port or self._port
+        known = next((ph for ph in self._phones.values() if ph.ip == ip and ph.port == target_port), None)
+        self._user_connect(known or Phone(0, ip, ip, target_port, p.PhoneState.READY))
+
+    def _user_connect_tcp(self, host: str, port: int, label: str) -> None:
+        self._auto_suspended = False
+        if self._link is not Link.SEARCHING:
+            self._end_session(send_bye=True, notice=Notice.NONE, publish=False)
+        self._close_tcp()
+        try:
+            tcp = socket.create_connection((host, port), timeout=2.5)
+            tcp.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            tcp.setblocking(False)
+        except OSError as exc:
+            log.warning("USB TCP connect to %s:%d failed: %s", host, port, exc)
+            self._notice = Notice.NO_ANSWER
+            self._publish_status()
+            return
+        self._tcp_sock = tcp
+        self._tcp_peer = (host, port)
+        self._tcp_rx.clear()
+        self._tcp_tx.clear()
+        # Ask the phone to announce its name/phone_id over the tunnel, then start CONNECT.
+        self._send(p.encode(p.Discover(self._pc_id, self._pc_name)), (host, port))
+        self._start_connect(Phone(0, label, host, port, p.PhoneState.READY), time.monotonic())
+
+    def _set_port(self, port: int) -> None:
+        if port == self._port:
+            return
+        self._port = port
+        self._next_discover = 0.0
 
     def _user_connect(self, phone: Phone) -> None:
         # An explicit request overrides every automatic hold-off.
@@ -608,6 +767,7 @@ class NetClient:
             last_phone_ip=self._last_phone_ip,
             auto_connect=self._auto_connect,
             local_port=self._status.local_port,
+            transport="tcp" if self._tcp_sock is not None else "udp",
         )
         self._notify(NetEvent.STATUS)
 
