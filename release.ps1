@@ -48,8 +48,14 @@ try {
     [IO.File]::WriteAllText($init, $text, $utf8)
 
     Push-Location pc
+    $prevQtPlatform = $env:QT_QPA_PLATFORM
+    $env:QT_QPA_PLATFORM = 'offscreen'
     try { Invoke-Checked 'PC receiver tests' { python -m pytest -q -p no:cacheprovider tests } }
-    finally { Pop-Location }
+    finally {
+        if ($null -eq $prevQtPlatform) { Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue }
+        else { $env:QT_QPA_PLATFORM = $prevQtPlatform }
+        Pop-Location
+    }
 
     Push-Location android
     try { Invoke-Checked 'Android tests, lint and release build' { .\gradlew.bat --console=plain testDebugUnitTest lintDebug assembleRelease } }
@@ -80,8 +86,11 @@ try {
     $assets = @($apkOut, $zipOut)
     $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
     if (-not $iscc) {
-        $iscc = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') |
-            Where-Object { Test-Path $_ } | Select-Object -First 1
+        $iscc = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+        ) | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
     $setupOut = Join-Path $out "PocketMicReceiver-$tag-windows-setup.exe"
     if ($iscc) {
