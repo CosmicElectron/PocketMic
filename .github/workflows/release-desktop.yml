@@ -1,0 +1,169 @@
+name: Release Desktop (Linux & macOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach assets to (e.g. v1.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build & upload Linux (x86_64)
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y portaudio19-dev libegl1 libxkbcommon0 libxcb-cursor0 libgl1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pc/requirements*.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r pc/requirements-dev.txt
+
+      - name: Build Linux bundle with PyInstaller
+        working-directory: pc
+        run: |
+          mkdir -p build
+          python -c "import sys; sys.path.insert(0, '.'); from pocketmic.icons import TEAL, make_icon; make_icon(TEAL, 256).save('build/PocketMic.png', format='PNG')"
+          python -m PyInstaller --noconfirm --clean --onedir --windowed \
+            --name PocketMicReceiver \
+            --collect-binaries pywebrtc_audio \
+            --exclude-module PySide6.QtQml \
+            --exclude-module PySide6.QtQuick \
+            --exclude-module PySide6.QtNetwork \
+            --exclude-module PySide6.QtSql \
+            --exclude-module PySide6.QtPdf \
+            --exclude-module PySide6.QtOpenGL \
+            --exclude-module PySide6.QtOpenGLWidgets \
+            --exclude-module PySide6.QtPrintSupport \
+            --exclude-module PySide6.QtTest \
+            --exclude-module PySide6.QtXml \
+            --exclude-module tkinter \
+            --exclude-module matplotlib \
+            --distpath dist \
+            --workpath build/pyinstaller \
+            --specpath build \
+            PocketMic.pyw
+          cp build/PocketMic.png dist/PocketMicReceiver/PocketMic.png
+
+      - name: Smoke-test Linux binary
+        env:
+          QT_QPA_PLATFORM: offscreen
+          POCKETMIC_SETTINGS: /tmp/pocketmic-smoke/settings.json
+        run: |
+          ./pc/dist/PocketMicReceiver/PocketMicReceiver --version
+          ./pc/dist/PocketMicReceiver/PocketMicReceiver --nogui --device null --duration 1 --noise-suppression moderate --high-pass
+
+      - name: Package tar.gz and upload to GitHub Release
+        run: |
+          ASSET="PocketMicReceiver-${RELEASE_TAG}-linux-x86_64.tar.gz"
+          tar -C pc/dist -czf "$ASSET" PocketMicReceiver
+          ls -lh "$ASSET"
+          for i in $(seq 1 24); do
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+          gh release upload "$RELEASE_TAG" "$ASSET" --clobber
+
+  build-macos:
+    name: Build & upload macOS (Apple Silicon)
+    runs-on: macos-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Install PortAudio
+        run: brew install portaudio
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pc/requirements*.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          CFLAGS="-I$(brew --prefix portaudio)/include" LDFLAGS="-L$(brew --prefix portaudio)/lib" pip install -r pc/requirements-dev.txt
+
+      - name: Build macOS .app bundle with PyInstaller
+        working-directory: pc
+        run: |
+          mkdir -p build
+          python -c "import sys; sys.path.insert(0, '.'); from pocketmic.icons import TEAL, make_icon; make_icon(TEAL, 512).save('build/PocketMic.icns', format='ICNS')"
+          python -m PyInstaller --noconfirm --clean --onedir --windowed \
+            --name PocketMicReceiver \
+            --osx-bundle-identifier com.pocketmic.receiver \
+            --icon build/PocketMic.icns \
+            --collect-binaries pywebrtc_audio \
+            --exclude-module PySide6.QtQml \
+            --exclude-module PySide6.QtQuick \
+            --exclude-module PySide6.QtNetwork \
+            --exclude-module PySide6.QtSql \
+            --exclude-module PySide6.QtPdf \
+            --exclude-module PySide6.QtOpenGL \
+            --exclude-module PySide6.QtOpenGLWidgets \
+            --exclude-module PySide6.QtDBus \
+            --exclude-module PySide6.QtPrintSupport \
+            --exclude-module PySide6.QtTest \
+            --exclude-module PySide6.QtXml \
+            --exclude-module tkinter \
+            --exclude-module matplotlib \
+            --distpath dist \
+            --workpath build/pyinstaller \
+            --specpath build \
+            PocketMic.pyw
+          codesign --force --deep --sign - dist/PocketMicReceiver.app
+
+      - name: Smoke-test macOS .app binary
+        env:
+          QT_QPA_PLATFORM: offscreen
+          POCKETMIC_SETTINGS: /tmp/pocketmic-smoke/settings.json
+        run: |
+          ./pc/dist/PocketMicReceiver.app/Contents/MacOS/PocketMicReceiver --version
+          ./pc/dist/PocketMicReceiver.app/Contents/MacOS/PocketMicReceiver --nogui --device null --duration 1 --noise-suppression moderate --high-pass
+
+      - name: Package zip and upload to GitHub Release
+        run: |
+          ASSET="PocketMicReceiver-${RELEASE_TAG}-macos-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent pc/dist/PocketMicReceiver.app "$ASSET"
+          ls -lh "$ASSET"
+          for i in $(seq 1 24); do
+            if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+          gh release upload "$RELEASE_TAG" "$ASSET" --clobber
