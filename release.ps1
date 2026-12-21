@@ -107,8 +107,9 @@ try {
 
     $notes = @"
 **Phone:** install ``PocketMic-$tag.apk``, or add this repository in [Obtainium](https://github.com/ImranR98/Obtainium) to get updates automatically.
-**PC (Windows):** run ``PocketMicReceiver-$tag-windows-setup.exe`` (installer) or unzip ``PocketMicReceiver-$tag-windows.zip`` (portable) and run ``PocketMicReceiver.exe``. Needs [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
-**PC (Linux / macOS):** run from source (`pc/README.md`).
+**Windows:** run ``PocketMicReceiver-$tag-windows-setup.exe`` (installer) or unzip ``PocketMicReceiver-$tag-windows.zip`` (portable). Needs [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
+**Linux (`x86_64`):** extract ``PocketMicReceiver-$tag-linux-x86_64.tar.gz`` and run ``./PocketMicReceiver/PocketMicReceiver`` (uploaded automatically by GitHub Actions).
+**macOS (Apple Silicon):** unzip ``PocketMicReceiver-$tag-macos-arm64.zip`` and open ``PocketMicReceiver.app`` (uploaded automatically by GitHub Actions). Needs [BlackHole 2ch](https://existential.audio/blackhole/).
 "@
     Invoke-Checked 'GitHub release' { gh release create $tag @assets --title "PocketMic $tag" --notes $notes --generate-notes }
     Write-Host "Released $tag" -ForegroundColor Green

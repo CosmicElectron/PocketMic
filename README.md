@@ -52,10 +52,16 @@
    > **Windows SmartScreen:** Because the Windows binaries are not signed with a paid code-signing certificate, Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway**, verify the SHA-256 digest on the [Releases](https://github.com/CosmicElectron/PocketMic/releases/latest) page, or [run directly from source](pc/README.md#run).
 3. In Discord, Zoom, OBS, or Windows Sound settings, choose **CABLE Output (VB-Audio Virtual Cable)** as your microphone.
 
-#### Linux & macOS
-Run from source with Python 3.10–3.13 (see [`pc/README.md`](pc/README.md) for OS-specific one-liners):
-- **Linux:** install `portaudio19-dev`, `pip install -r pc/requirements.txt`, run `python -m pocketmic`, and click **Create Virtual Mic** in the app (then pick **PocketMic Microphone** in Discord/OBS/Zoom).
-- **macOS:** install [BlackHole 2ch](https://existential.audio/blackhole/) and `brew install portaudio`, `pip install -r pc/requirements.txt`, run `python -m pocketmic`, and pick **BlackHole 2ch** as your microphone.
+#### Linux
+1. From the [latest release](https://github.com/CosmicElectron/PocketMic/releases/latest), download **`PocketMicReceiver-vX.Y.Z-linux-x86_64.tar.gz`**, extract it, and run `./PocketMicReceiver/PocketMicReceiver` (or [run from source](pc/README.md#run) on ARM/other distros).
+2. Click **Create Virtual Mic** inside the app (uses `pactl` on PipeWire / PulseAudio), then pick **PocketMic Microphone** in Discord, OBS, or Zoom.
+
+#### macOS
+1. Install **[BlackHole 2ch](https://existential.audio/blackhole/)** (free virtual audio driver).
+2. From the [latest release](https://github.com/CosmicElectron/PocketMic/releases/latest), download **`PocketMicReceiver-vX.Y.Z-macos-arm64.zip`** (Apple Silicon), unzip, and drag **`PocketMicReceiver.app`** to Applications (Intel Macs can [run from source](pc/README.md#run)).
+   > [!NOTE]
+   > **macOS Gatekeeper:** Because the `.app` is not Apple-notarized, macOS may block it on first open. Right-click `PocketMicReceiver.app` → **Open** (or run `xattr -cr /Applications/PocketMicReceiver.app`).
+3. In Discord, Zoom, OBS, or macOS Sound settings, choose **BlackHole 2ch** as your microphone.
 
 ### 2. On Your Android Phone
 
