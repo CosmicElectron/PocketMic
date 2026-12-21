@@ -126,7 +126,7 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onedir --windowed \
             --name PocketMicReceiver \
             --osx-bundle-identifier com.pocketmic.receiver \
-            --icon build/PocketMic.icns \
+            --icon "$PWD/build/PocketMic.icns" \
             --collect-binaries pywebrtc_audio \
             --exclude-module PySide6.QtQml \
             --exclude-module PySide6.QtQuick \
